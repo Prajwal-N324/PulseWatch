@@ -10,6 +10,14 @@
 
 ---
 
+## Live Deployment
+
+- **Live Dashboard (Vercel):** [https://pulse-watch-pi.vercel.app/](https://pulse-watch-pi.vercel.app/)
+- **Backend API (Render):** [https://pulsewatch-api-41t1.onrender.com](https://pulsewatch-api-41t1.onrender.com)
+- **Health Endpoint:** [https://pulsewatch-api-41t1.onrender.com/api/health](https://pulsewatch-api-41t1.onrender.com/api/health)
+
+---
+
 ## Architecture & Engineering Highlights
 
 1. **Defensive `AbortController` Polling Engine (`server/src/services/pollerService.js`)**
@@ -37,6 +45,15 @@
 | --- | --- |
 | **Backend** | Node.js (ES Modules), Express v5, MongoDB Atlas + Mongoose, Zod v4, `dotenv`, `cors`, `nodemon` |
 | **Frontend** | React 19, Vite, Tailwind CSS v4 (`@tailwindcss/vite`), Framer Motion, Lucide Icons |
+
+---
+
+## Production Architecture & Deployment
+
+- **Frontend (`client/`):** React + Vite SPA hosted on Vercel with [`client/vercel.json`](./client/vercel.json) SPA rewrites (`/(.*)` → `/index.html`) and `VITE_API_BASE_URL=https://pulsewatch-api-41t1.onrender.com/api`.
+- **Backend (`server/`):** Node.js + Express API and 30s background poller hosted on Render (`Root Directory: server`, build command `npm install`, start command `npm start`), configured with multi-origin `CLIENT_URL` CORS allowlisting, `MONGODB_URI=<your-mongodb-atlas-srv-uri>`, `POLL_TICK_MS=30000`, and `NODE_ENV=production`.
+- **Database:** MongoDB Atlas cluster storing `Monitor`, `PingLog`, and `Incident` collections, using `$percentile` aggregations for P95 tail latency.
+- **Keep-Alive Note:** Render free-tier instances spin down after ~15 minutes of inactivity; cold starts can be avoided by monitoring `/api/health` or pinging it on a schedule with an external cron service.
 
 ---
 
