@@ -287,10 +287,47 @@ async function probeLiveHttpCandidates(rawUrl) {
   return { resolvedUrl: bestUrl, probeResult: bestResult };
 }
 
+function extractHostedUrlsFromMarkdown(text) {
+  const matches = String(text || "").match(
+    /https:\/\/[a-zA-Z0-9.-]+\.(?:vercel\.app|onrender\.com|netlify\.app)(?:\/[^\s)"'<>]*)?/g
+  );
+  if (!matches) return [];
+  return matches.slice(0, 5).map((foundUrl) => foundUrl.replace(/[.,;)]+$/, ""));
+}
+
+async function fetchRawReadmeUrls(owner, repo) {
+  const branches = ["main", "master"];
+
+  for (const branch of branches) {
+    try {
+      const res = await fetch(
+        `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/README.md`,
+        {
+          headers: { "User-Agent": "PulseWatch-SLA-Monitor/1.0" },
+          signal: AbortSignal.timeout(5000),
+        }
+      );
+
+      if (res.ok) {
+        const text = await res.text();
+        return extractHostedUrlsFromMarkdown(text);
+      }
+
+      if (res.status !== 404) {
+        break;
+      }
+    } catch {
+      // Try next branch fallback
+    }
+  }
+
+  return [];
+}
+
 /**
- * Resolves a GitHub repository URL to a live deployed URL via REST API + README fallback.
+ * Resolves a GitHub repository URL to a live deployed URL via REST API + raw README fallback.
  */
-async function inspectGithubRepo(repoUrl) {
+export async function inspectGithubRepo(repoUrl) {
   const match = repoUrl.match(
     /^https?:\/\/(?:www\.)?github\.com\/([^/\s]+)\/([^/\s?#]+)/i
   );
@@ -300,9 +337,11 @@ async function inspectGithubRepo(repoUrl) {
 
   const owner = match[1];
   const repo = match[2].replace(/\.git$/i, "");
+  const githubToken = process.env.GITHUB_TOKEN?.trim();
   const ghHeaders = {
     "User-Agent": "PulseWatch-SLA-Monitor/1.0",
     Accept: "application/vnd.github+json",
+    ...(githubToken ? { Authorization: `Bearer ${githubToken}` } : {}),
   };
 
   const [repoRes, deploymentsRes] = await Promise.all([
@@ -316,77 +355,93 @@ async function inspectGithubRepo(repoUrl) {
     }),
   ]);
 
-  if (!repoRes.ok) {
+  const candidates = new Set();
+  let repoName = repo;
+
+  if (repoRes.status === 403 || repoRes.status === 429) {
+    const rawUrls = await fetchRawReadmeUrls(owner, repo);
+    for (const u of rawUrls) {
+      candidates.add(u);
+    }
+
+    if (candidates.size === 0) {
+      throw new Error(
+        `GitHub API rate-limited (HTTP ${repoRes.status}) and no deployment URL found in raw README for ${owner}/${repo}`
+      );
+    }
+  } else if (!repoRes.ok) {
     throw new Error(
       `GitHub repository lookup failed (HTTP ${repoRes.status}) for ${owner}/${repo}`
     );
-  }
+  } else {
+    const repoMeta = await repoRes.json();
+    repoName = repoMeta?.name || repo;
 
-  const repoMeta = await repoRes.json();
-  const candidates = new Set();
+    if (
+      repoMeta?.homepage &&
+      isHttpUrl(repoMeta.homepage) &&
+      !/github\.com/i.test(repoMeta.homepage)
+    ) {
+      candidates.add(repoMeta.homepage.trim());
+    }
 
-  if (
-    repoMeta?.homepage &&
-    isHttpUrl(repoMeta.homepage) &&
-    !/github\.com/i.test(repoMeta.homepage)
-  ) {
-    candidates.add(repoMeta.homepage.trim());
-  }
-
-  if (deploymentsRes.ok) {
-    const deployments = await deploymentsRes.json();
-    if (Array.isArray(deployments)) {
-      for (const dep of deployments.slice(0, 2)) {
-        if (dep?.payload?.web_url && isHttpUrl(dep.payload.web_url)) {
-          candidates.add(dep.payload.web_url);
-        }
-        if (dep?.statuses_url) {
-          try {
-            const stRes = await fetch(dep.statuses_url, {
-              headers: ghHeaders,
-              signal: AbortSignal.timeout(4000),
-            });
-            if (stRes.ok) {
-              const statuses = await stRes.json();
-              const envUrl = statuses?.[0]?.environment_url;
-              if (envUrl && isHttpUrl(envUrl)) {
-                candidates.add(envUrl);
+    if (deploymentsRes.ok) {
+      const deployments = await deploymentsRes.json();
+      if (Array.isArray(deployments)) {
+        for (const dep of deployments.slice(0, 2)) {
+          if (dep?.payload?.web_url && isHttpUrl(dep.payload.web_url)) {
+            candidates.add(dep.payload.web_url);
+          }
+          if (dep?.statuses_url) {
+            try {
+              const stRes = await fetch(dep.statuses_url, {
+                headers: ghHeaders,
+                signal: AbortSignal.timeout(4000),
+              });
+              if (stRes.ok) {
+                const statuses = await stRes.json();
+                const envUrl = statuses?.[0]?.environment_url;
+                if (envUrl && isHttpUrl(envUrl)) {
+                  candidates.add(envUrl);
+                }
               }
+            } catch {
+              // Continue to README fallback
             }
-          } catch {
-            // Continue to README fallback
           }
         }
       }
     }
-  }
 
-  // Fallback: scan README.md for live hosting URLs
-  if (candidates.size === 0) {
-    try {
-      const readmeRes = await fetch(
-        `https://api.github.com/repos/${owner}/${repo}/readme`,
-        {
-          headers: ghHeaders,
-          signal: AbortSignal.timeout(5000),
-        }
-      );
-      if (readmeRes.ok) {
-        const readmeJson = await readmeRes.json();
-        const decoded = readmeJson?.content
-          ? Buffer.from(readmeJson.content, "base64").toString("utf8")
-          : "";
-        const hostMatches = decoded.match(
-          /https:\/\/[a-zA-Z0-9.-]+\.(?:vercel\.app|onrender\.com|netlify\.app)(?:\/[^\s)"'<>]*)?/g
+    // Fallback: scan README.md via API or raw.githubusercontent.com for live hosting URLs
+    if (candidates.size === 0) {
+      try {
+        const readmeRes = await fetch(
+          `https://api.github.com/repos/${owner}/${repo}/readme`,
+          {
+            headers: ghHeaders,
+            signal: AbortSignal.timeout(5000),
+          }
         );
-        if (hostMatches) {
-          for (const foundUrl of hostMatches.slice(0, 3)) {
-            candidates.add(foundUrl.replace(/[.,;)]+$/, ""));
+        if (readmeRes.ok) {
+          const readmeJson = await readmeRes.json();
+          const decoded = readmeJson?.content
+            ? Buffer.from(readmeJson.content, "base64").toString("utf8")
+            : "";
+          for (const foundUrl of extractHostedUrlsFromMarkdown(decoded)) {
+            candidates.add(foundUrl);
           }
         }
+      } catch {
+        // Fall through to raw README fetch
       }
-    } catch {
-      // Ignore README fetch failures
+    }
+
+    if (candidates.size === 0) {
+      const rawUrls = await fetchRawReadmeUrls(owner, repo);
+      for (const u of rawUrls) {
+        candidates.add(u);
+      }
     }
   }
 
@@ -406,7 +461,7 @@ async function inspectGithubRepo(repoUrl) {
   }
 
   return {
-    name: `${repoMeta.name || repo} (${new URL(chosen.resolvedUrl).pathname === "/" ? "Root" : new URL(chosen.resolvedUrl).pathname})`,
+    name: `${repoName} (${new URL(chosen.resolvedUrl).pathname === "/" ? "Root" : new URL(chosen.resolvedUrl).pathname})`,
     url: chosen.resolvedUrl,
     method: "GET",
     expectedStatus: 200,

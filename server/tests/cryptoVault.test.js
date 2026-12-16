@@ -14,6 +14,7 @@ import Monitor from "../src/models/Monitor.js";
 import { prepareMonitorPayload } from "../src/controllers/monitorController.js";
 import {
   classifyCredentialTarget,
+  inspectGithubRepo,
   parseEnvEntries,
 } from "../src/services/targetInspectorService.js";
 import { probeTcpSocket } from "../src/services/networkProbeService.js";
@@ -212,4 +213,110 @@ test("probeTcpSocket succeeds against an active TCP listener and rejects closed 
   );
   assert.equal(failResult.isSuccess, false);
   assert.ok(!failResult.errorMessage.includes("pass"));
+});
+
+test("inspectGithubRepo sends GITHUB_TOKEN on api.github.com requests", async () => {
+  const originalFetch = globalThis.fetch;
+  const prevToken = process.env.GITHUB_TOKEN;
+  const authHeadersSeen = [];
+
+  process.env.GITHUB_TOKEN = "ghp_test_rate_limit_token";
+  globalThis.fetch = async (url, options = {}) => {
+    if (String(url).startsWith("https://api.github.com/")) {
+      authHeadersSeen.push(options?.headers?.Authorization || null);
+    }
+
+    if (url === "https://api.github.com/repos/octo/demo") {
+      return new Response(
+        JSON.stringify({ name: "demo", homepage: "https://demo-app.vercel.app" }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+
+    if (String(url).includes("/deployments")) {
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
+    if (url === "https://demo-app.vercel.app/api/health") {
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+
+    return new Response("Not Found", { status: 404 });
+  };
+
+  try {
+    const result = await inspectGithubRepo("https://github.com/octo/demo");
+    assert.equal(result.url, "https://demo-app.vercel.app/api/health");
+    assert.equal(result.probeResult.isSuccess, true);
+    assert.ok(authHeadersSeen.length >= 2);
+    assert.ok(
+      authHeadersSeen.every((h) => h === "Bearer ghp_test_rate_limit_token")
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (prevToken === undefined) delete process.env.GITHUB_TOKEN;
+    else process.env.GITHUB_TOKEN = prevToken;
+  }
+});
+
+test("inspectGithubRepo falls back to raw.githubusercontent.com main/master README on HTTP 403/429", async () => {
+  const originalFetch = globalThis.fetch;
+  const prevToken = process.env.GITHUB_TOKEN;
+  delete process.env.GITHUB_TOKEN;
+
+  const requestedUrls = [];
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    requestedUrls.push(u);
+
+    if (u.startsWith("https://api.github.com/")) {
+      return new Response(JSON.stringify({ message: "API rate limit exceeded" }), {
+        status: 403,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
+    if (u === "https://raw.githubusercontent.com/octo/legacy/main/README.md") {
+      return new Response("Not Found", { status: 404 });
+    }
+
+    if (u === "https://raw.githubusercontent.com/octo/legacy/master/README.md") {
+      return new Response(
+        "# Legacy App\nLive API: https://legacy-api.onrender.com\n",
+        { status: 200 }
+      );
+    }
+
+    if (u === "https://legacy-api.onrender.com/api/health") {
+      return new Response("Not Found", { status: 404 });
+    }
+
+    if (u === "https://legacy-api.onrender.com/health") {
+      return new Response(JSON.stringify({ status: "ok" }), { status: 200 });
+    }
+
+    return new Response("Not Found", { status: 404 });
+  };
+
+  try {
+    const result = await inspectGithubRepo("https://github.com/octo/legacy");
+    assert.equal(result.url, "https://legacy-api.onrender.com/health");
+    assert.equal(result.probeResult.isSuccess, true);
+    assert.ok(
+      requestedUrls.includes(
+        "https://raw.githubusercontent.com/octo/legacy/main/README.md"
+      )
+    );
+    assert.ok(
+      requestedUrls.includes(
+        "https://raw.githubusercontent.com/octo/legacy/master/README.md"
+      )
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (prevToken !== undefined) process.env.GITHUB_TOKEN = prevToken;
+  }
 });
