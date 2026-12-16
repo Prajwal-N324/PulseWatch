@@ -274,19 +274,20 @@ npm run build
 
 ## Screenshots & Demo Walkthrough
 
-Drop screenshots into `docs/screenshots/` using the filenames below to render them directly in this README:
+### 1. Fleet Overview & Spatial Telemetry Core
+Obsidian dashboard showing the floating pill navbar, 24h KPI strip, interactive orbital Telemetry Core, and 24-cell Uptime Matrix cards.
 
-- **Fleet Overview & Spatial Telemetry Core**
-  ![PulseWatch Dashboard Overview](docs/screenshots/dashboard-overview.png)
-  *Obsidian dashboard showing the floating white pill navbar, 24h KPI strip, interactive orbital Telemetry Core, and 24-cell Uptime Matrix cards.*
+![PulseWatch Dashboard Overview](docs/screenshots/dashboard-overview.png)
 
-- **Smart Target Inspector & `.env` Batch Provisioning**
-  ![Smart Target Inspector Modal](docs/screenshots/smart-inspector.png)
-  *Multi-mode provisioning modal resolving live HTTP URLs, GitHub repositories, standalone API keys, and `.env` blocks before encrypted deployment.*
+### 2. Smart Target Inspector & `.env` Batch Provisioning
+Multi-mode provisioning modal resolving live HTTP URLs, GitHub repositories, standalone API keys, and `.env` blocks before encrypted deployment.
 
-- **Encrypted Credential Badges & Deep-Dive Inspector**
-  ![Encrypted Credential Badges](docs/screenshots/encrypted-badges.png)
-  *Monitor cards displaying `HTTP`, `API KEY`, and `DB TCP` badges alongside masked credential previews (`AIza••••••HcvSUg`) and the SVG latency drawer.*
+![Smart Target Inspector Modal](docs/screenshots/smart-inspector.png)
+
+### 3. Encrypted Credential Badges & Deep-Dive Inspector
+Monitor cards displaying `HTTP`, `API KEY`, and `DB TCP` badges alongside masked credential previews and the SVG latency drawer.
+
+![Encrypted Credential Badges](docs/screenshots/encrypted-badges.png)
 
 ---
 
