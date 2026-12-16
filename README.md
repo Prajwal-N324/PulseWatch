@@ -293,40 +293,26 @@ Monitor cards displaying `HTTP`, `API KEY`, and `DB TCP` badges alongside masked
 
 ## AI Development Experience — Code0 VS Code Extension
 
-PulseWatch was developed with the **Code0 VS Code Extension** ([Visual Studio Marketplace (`frigga.code0`)](https://marketplace.visualstudio.com/items?itemName=frigga.code0)).
+During development, I used the [Code0 VS Code Extension](https://marketplace.visualstudio.com/items?itemName=frigga.code0) directly inside VS Code to speed up building and debugging PulseWatch. Having an assistant with context across both the Express backend and React frontend helped a lot with scaffolding repetitive API routes, setting up validation rules, and structuring UI components without constantly switching tabs. At the same time, I treated its output as a starting draft rather than something to accept blindly—especially around encryption logic, network timeouts, and edge cases in production.
 
-### Overall Experience
+### Specific Tasks Where I Used Code0
 
-Code0 significantly accelerated cross-stack iteration between the Node/Express/Mongoose backend and the React 19/Tailwind v4 frontend—helping map routes, generate Zod validation boilerplate, and refactor UI components rapidly. At the same time, AI-generated code required disciplined human verification around cryptographic boundaries (ensuring `encryptedCredential` never leaked in `toJSON()` or `.select()` queries), Windows Node DNS SRV fallback behavior, strict `AbortController` / socket cleanup, and production rate-limit edge cases on Render.
+#### 1. Encrypting API Keys and Database URLs Before Storage
+- **How Code0 helped:** I used Code0 to draft the AES-256-GCM encryption and decryption helpers using Node's built-in `crypto` module and to configure the Mongoose schema so encrypted credential fields stay hidden from standard database queries.
+- **What I independently verified:** I wrote unit tests to confirm that encrypting the same secret twice produces different initialization vectors, verified that modifying a single character in the ciphertext causes decryption to fail, and checked live API responses in browser DevTools to ensure neither raw secrets nor encrypted strings are ever sent back to the frontend.
+- **Final outcome:** Sensitive API keys and database URIs are encrypted before saving to MongoDB, decrypted only in memory during active pings, and displayed solely as masked previews on the dashboard.
 
-### Specific Development Activities
+#### 2. Building the Smart Target Inspector for Environment Variables and API Keys
+- **How Code0 helped:** Code0 helped me write the parsing logic that splits multi-line environment variable blocks into key-value pairs and classifies whether an input is a Gemini, Groq, OpenAI, or GitHub token, or a database connection URI.
+- **What I independently verified:** I tested messy real-world environment snippets—including quoted strings, blank lines, comments, and newer Google AI Studio key formats (`AQ.` prefixes alongside `AIza`)—and fixed cases where newer key prefixes were initially misclassified.
+- **Final outcome:** Instead of configuring monitors one by one, a user can paste an entire environment block or standalone API key and batch-provision monitors in a single step.
 
-#### 1. Implementing AES-256-GCM Secret Encryption & Mongoose Vault Isolation
-- **Files:** `server/src/utils/cryptoVault.js`, `server/src/models/Monitor.js`
-- **How Code0 Helped:** Generated the initial `node:crypto` AES-256-GCM encrypt/decrypt scaffolding, `maskSecret()` formatting patterns, and Mongoose schema field additions.
-- **What Was Independently Verified:** Audited key-length validation (64-char hex vs. 32-byte base64), verified fresh 12-byte random IV generation per call, added `toJSON` / `toObject` transforms in `Monitor.js` after spotting that `Monitor.create()` returns in-memory fields even with `select: false`, and wrote GCM tamper-tag rejection tests.
-- **Final Outcome:** Zero plaintext credentials are saved to MongoDB or returned in API payloads, and any tampering with IV, ciphertext, or auth tag fails authentication cleanly.
+#### 3. Fixing GitHub Repository Lookup Rate Limits (HTTP 403) in Production
+- **How Code0 helped:** Pasting a GitHub repository link worked locally, but after deploying the backend to Render, requests started failing with HTTP 403 errors due to shared cloud IP rate limits. Code0 helped me refactor the repository inspection logic to support an optional GitHub token header and fall back to reading the repository's raw README when the REST API is rate-limited.
+- **What I independently verified:** I simulated 403 and 429 rate-limit responses in local tests and tested the live Render backend against my own GitHub repository URL to confirm it could still extract hosted Vercel and Render links cleanly.
+- **Final outcome:** GitHub repository inspection works reliably on the live deployment even without a personal access token configured.
 
-#### 2. Building the Multi-Target Smart Inspector & `.env` Batch Parser
-- **Files:** `server/src/services/targetInspectorService.js`, `server/src/middleware/validate.js`
-- **How Code0 Helped:** Drafted the multi-line `.env` parser regexes, provider detection rules (Gemini, Groq, OpenAI, GitHub, and DB URIs), and matching Zod v4 validation schemas (`inspectTargetSchema`, `batchCreateMonitorSchema`).
-- **What Was Independently Verified:** Tested edge cases where single-line `https://example.com?foo=bar` URLs could be misread as `KEY=VALUE` `.env` lines, verified Gemini `AQ.` and `AIza` keys use the `x-goog-api-key` header instead of URL query strings, and confirmed invalid custom URLs fail Zod validation with structured field errors.
-- **Final Outcome:** Operators can paste a single URL, GitHub repo, API key, or entire `.env` file and deploy validated monitors in one batch flow.
-
-#### 3. Debugging Shared-IP GitHub HTTP 403 Rate Limits & Adding `raw.githubusercontent.com` Fallback
-- **Files:** `server/src/services/targetInspectorService.js`
-- **How Code0 Helped:** Helped trace the `inspectGithubRepo` control flow and refactor markdown URL extraction into shared helpers (`extractHostedUrlsFromMarkdown`, `fetchRawReadmeUrls`).
-- **What Was Independently Verified:** Identified that `repoMeta.name` would throw when `repoRes` returned HTTP `403` on Render's shared outbound IPs, verified `GITHUB_TOKEN` bearer injection on all `api.github.com` calls, and tested fallback sequencing from `main/README.md` to `master/README.md` on `404` using mocked `fetch` unit tests.
-- **Final Outcome:** GitHub repository inspection works reliably both with `GITHUB_TOKEN` (5,000 req/hr) and under unauthenticated shared-IP rate limits via raw README fallback.
-
-#### 4. Adding Non-Intrusive TCP Socket Reachability Probing & Unit Test Suite
-- **Files:** `server/src/services/networkProbeService.js`, `server/tests/cryptoVault.test.js`
-- **How Code0 Helped:** Scaffolded `parseDbTarget()`, `probeTcpSocket()`, and the initial `node:test` test cases for encrypted monitors and TCP probing.
-- **What Was Independently Verified:** Verified `jdbc:` prefix handling, `mongodb+srv` SRV lookup fallback when Node's resolver defaults to `127.0.0.1` on Windows, strict `3000ms` socket timeout destruction so no open sockets leak, credential redaction in socket error messages, and live TCP server test execution.
-- **Final Outcome:** PostgreSQL, MongoDB, MySQL, and Redis URIs are safely encrypted and probed at the TCP socket layer with 10/10 backend tests passing.
-
-#### 5. Designing the Multi-Mode React Provisioning Modal & Masked Credential Cards
-- **Files:** `client/src/components/CreateMonitorModal.jsx`, `client/src/components/MonitorCard.jsx`
-- **How Code0 Helped:** Built the Smart Target Inspector mode selector (`Live Endpoint URL`, `GitHub Repo Link`, `API Key / .env Variables`), resolved target preview list, and `HTTP` / `API KEY` / `DB TCP` card badges.
-- **What Was Independently Verified:** Audited React state lifecycles to ensure `rawInput` and `credential` fields are cleared immediately upon submission or modal close, resolved `oxlint` React Compiler hook-ordering warnings (`resetAll` declaration order), and verified the production build with `npm run build`.
-- **Final Outcome:** Clean React 19 UI with zero `oxlint` warnings/errors, clear check-type badges, masked previews, and safe in-browser credential handling.
+#### 4. Adding TCP Database Reachability Checks and the Multi-Mode Provisioning Modal
+- **How Code0 helped:** Code0 assisted in writing the TCP socket reachability probe using Node's `net` module (so PulseWatch can verify database host and port availability without executing queries) and helped organize the state transitions across the multi-tab modal in React.
+- **What I independently verified:** I tested the TCP check against both active local listeners and closed ports to confirm timeouts behaved cleanly, and walked through the frontend modal flow to make sure raw credential inputs clear out of component state immediately after submission.
+- **Final outcome:** Database connection strings and protected APIs can be monitored safely alongside regular HTTP endpoints with clear status badges (`HTTP`, `API KEY`, `DB TCP`).
