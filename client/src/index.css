@@ -1,0 +1,24 @@
+@import "tailwindcss";
+
+html,
+body {
+  background-color: #0A0A0C;
+  color: #F4F4F6;
+  font-family: 'Inter', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.font-mono-tech {
+  font-family: 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.obsidian-card {
+  background: #111114;
+  border: 1px solid #222228;
+}
+
+.crimson-glow {
+  box-shadow: 0 0 28px rgba(225, 29, 46, 0.28);
+}
