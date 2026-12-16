@@ -229,7 +229,11 @@ function LatencyTelemetryChart({ history = [], maxLatencyMs = 800 }) {
                 hoveredPoint.isIssue ? "text-[#E11D2E]" : "text-emerald-400"
               }
             >
-              HTTP {hoveredPoint.statusCode ?? "ERR"}
+              {hoveredPoint.statusCode != null
+                ? `HTTP ${hoveredPoint.statusCode}`
+                : hoveredPoint.isSuccess
+                  ? "TCP OK"
+                  : "ERR"}
             </span>
             <span className="text-[#F4F4F6] font-semibold">
               {hoveredPoint.latencyMs}ms
@@ -532,7 +536,8 @@ export default function MonitorInspectorDrawer({
                                           : "text-[#E11D2E]"
                                       }
                                     >
-                                      {log.statusCode ?? "ERR"}
+                                      {log.statusCode ??
+                                        (log.isSuccess ? "TCP OK" : "ERR")}
                                     </span>
                                   </td>
                                   <td className="py-2 px-3 text-[#F4F4F6]">

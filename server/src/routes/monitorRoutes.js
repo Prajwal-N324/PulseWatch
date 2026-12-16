@@ -1,17 +1,26 @@
 import { Router } from "express";
 import {
   getDashboardOverview,
+  inspectTargetsHandler,
   createMonitor,
+  createMonitorsBatch,
   getMonitorDetails,
   triggerManualPing,
   toggleMonitorActive,
   deleteMonitor,
 } from "../controllers/monitorController.js";
-import { createMonitorSchema, validateBody } from "../middleware/validate.js";
+import {
+  batchCreateMonitorSchema,
+  createMonitorSchema,
+  inspectTargetSchema,
+  validateBody,
+} from "../middleware/validate.js";
 
 const router = Router();
 
 router.get("/overview", getDashboardOverview);
+router.post("/inspect", validateBody(inspectTargetSchema), inspectTargetsHandler);
+router.post("/batch", validateBody(batchCreateMonitorSchema), createMonitorsBatch);
 router.post("/", validateBody(createMonitorSchema), createMonitor);
 router.get("/:id", getMonitorDetails);
 router.post("/:id/ping", triggerManualPing);

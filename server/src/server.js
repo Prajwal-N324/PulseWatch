@@ -2,10 +2,12 @@ import "dotenv/config";
 import app from "./app.js";
 import { connectDB } from "./config/db.js";
 import { startPollerScheduler } from "./services/pollerService.js";
+import { validateEncryptionKey } from "./utils/cryptoVault.js";
 
 const PORT = process.env.PORT || 5000;
 
 try {
+  validateEncryptionKey();
   await connectDB();
   startPollerScheduler();
 

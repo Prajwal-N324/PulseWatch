@@ -1,9 +1,11 @@
-import { performance } from "node:perf_hooks";
 import Monitor from "../models/Monitor.js";
 import PingLog from "../models/PingLog.js";
 import Incident from "../models/Incident.js";
+import { decryptSecret, redactSensitiveText } from "../utils/cryptoVault.js";
+import { probeHttpTarget, probeTcpSocket } from "./networkProbeService.js";
 
 const REQUEST_TIMEOUT_MS = 5000;
+const TCP_TIMEOUT_MS = 3000;
 let isCycleRunning = false;
 
 /**
@@ -20,6 +22,8 @@ async function reconcileIncidents(monitor, nextStatus, latencyMs, errorMessage, 
     status: "OPEN",
   }).sort({ startedAt: -1 });
 
+  const safeReason = redactSensitiveText(errorMessage) || "Endpoint unreachable";
+
   if (nextStatus === "DOWN") {
     if (openIncident && openIncident.type === "LATENCY_SPIKE") {
       openIncident.status = "RESOLVED";
@@ -32,7 +36,7 @@ async function reconcileIncidents(monitor, nextStatus, latencyMs, errorMessage, 
         monitorName: monitor.name,
         type: "DOWNTIME",
         status: "OPEN",
-        reason: errorMessage || "Endpoint unreachable",
+        reason: safeReason,
         startedAt: now,
       });
     } else if (!openIncident) {
@@ -41,7 +45,7 @@ async function reconcileIncidents(monitor, nextStatus, latencyMs, errorMessage, 
         monitorName: monitor.name,
         type: "DOWNTIME",
         status: "OPEN",
-        reason: errorMessage || "Endpoint unreachable",
+        reason: safeReason,
         startedAt: now,
       });
     }
@@ -71,56 +75,61 @@ async function reconcileIncidents(monitor, nextStatus, latencyMs, errorMessage, 
 }
 
 /**
- * Executes a single HTTP health check against a monitor, logs the ping,
- * reconciles incidents, and updates the monitor's latest status.
+ * Executes a single health check (HTTP, API key, or DB TCP socket), decrypting
+ * any stored credential only in memory for the duration of the probe.
  * @param {import("mongoose").Document} monitor
  * @returns {Promise<{ monitor: import("mongoose").Document, pingLog: import("mongoose").Document }>}
  */
 export async function executePing(monitor) {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-  const startTime = performance.now();
-
-  let statusCode = null;
-  let isSuccess = false;
-  let isDegraded = false;
-  let errorMessage = null;
-  let latencyMs = 1;
+  let decryptedSecret = null;
+  let probeResult;
 
   try {
-    const response = await fetch(monitor.url, {
-      method: monitor.method || "GET",
-      signal: controller.signal,
-      headers: {
-        "User-Agent": "PulseWatch-SLA-Monitor/1.0",
-        Accept: "application/json, text/plain, */*",
-      },
-    });
+    let encryptedBlob = monitor.encryptedCredential;
 
-    latencyMs = Math.max(1, Math.round(performance.now() - startTime));
-    statusCode = response.status;
-    isSuccess = statusCode === monitor.expectedStatus;
-    isDegraded = isSuccess && latencyMs > monitor.maxLatencyMs;
+    // If caller fetched the monitor without "+encryptedCredential", load it internally
+    if (!encryptedBlob && monitor.maskedCredential && monitor._id) {
+      const secretDoc = await Monitor.findById(monitor._id)
+        .select("+encryptedCredential")
+        .lean();
+      encryptedBlob = secretDoc?.encryptedCredential || null;
+    }
 
-    if (!isSuccess) {
-      errorMessage = `Expected HTTP ${monitor.expectedStatus}, got ${statusCode}`;
+    if (encryptedBlob) {
+      decryptedSecret = decryptSecret(encryptedBlob);
+    }
+
+    if (monitor.checkMode === "db_tcp") {
+      probeResult = await probeTcpSocket(
+        decryptedSecret || monitor.url,
+        TCP_TIMEOUT_MS
+      );
+    } else {
+      probeResult = await probeHttpTarget({
+        url: monitor.url,
+        method: monitor.method || "GET",
+        expectedStatus: monitor.expectedStatus,
+        authType: monitor.authType || "none",
+        headerName: monitor.headerName || null,
+        secret: decryptedSecret,
+        timeoutMs: REQUEST_TIMEOUT_MS,
+      });
     }
   } catch (err) {
-    latencyMs = Math.max(1, Math.round(performance.now() - startTime));
-    isSuccess = false;
-    isDegraded = false;
-
-    if (err?.name === "AbortError") {
-      errorMessage = `Request timed out after ${REQUEST_TIMEOUT_MS}ms`;
-    } else {
-      const code = err?.cause?.code || err?.code;
-      const message = err?.message || "Network error";
-      errorMessage = code ? `${code}: ${message}` : message;
-    }
+    probeResult = {
+      isSuccess: false,
+      statusCode: null,
+      latencyMs: 1,
+      errorMessage: redactSensitiveText(err?.message || "Health probe failed"),
+    };
   } finally {
-    clearTimeout(timeoutId);
+    // Discard decrypted secret from memory immediately after check execution
+    decryptedSecret = null;
   }
 
+  const { isSuccess, statusCode, latencyMs } = probeResult;
+  const errorMessage = redactSensitiveText(probeResult.errorMessage);
+  const isDegraded = isSuccess && latencyMs > monitor.maxLatencyMs;
   const nextStatus = !isSuccess ? "DOWN" : isDegraded ? "DEGRADED" : "UP";
   const now = new Date();
 
@@ -157,7 +166,9 @@ export async function runDuePollCycle() {
   isCycleRunning = true;
   try {
     const nowMs = Date.now();
-    const activeMonitors = await Monitor.find({ isActive: true });
+    const activeMonitors = await Monitor.find({ isActive: true }).select(
+      "+encryptedCredential"
+    );
 
     const dueMonitors = activeMonitors.filter((m) => {
       if (!m.lastCheckedAt) {

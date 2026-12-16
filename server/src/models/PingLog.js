@@ -37,4 +37,5 @@ pingLogSchema.index({ monitorId: 1, checkedAt: -1 });
 pingLogSchema.index({ checkedAt: 1 }, { expireAfterSeconds: 604800 });
 
 export const PingLog = mongoose.model("PingLog", pingLogSchema);
+export const PingResult = PingLog;
 export default PingLog;

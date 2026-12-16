@@ -49,6 +49,20 @@ export function createMonitor(payload) {
   });
 }
 
+export function inspectEndpoints(payload) {
+  return request("/endpoints/inspect", {
+    method: "POST",
+    body: payload,
+  });
+}
+
+export function createEndpointsBatch(endpoints) {
+  return request("/endpoints/batch", {
+    method: "POST",
+    body: { endpoints },
+  });
+}
+
 export function pingMonitorNow(id) {
   return request(`/monitors/${id}/ping`, {
     method: "POST",

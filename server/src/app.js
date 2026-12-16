@@ -34,6 +34,7 @@ app.get("/api/health", (req, res) => {
 });
 
 app.use("/api/monitors", monitorRoutes);
+app.use("/api/endpoints", monitorRoutes);
 app.use("/api/incidents", incidentRoutes);
 
 app.use(notFoundHandler);

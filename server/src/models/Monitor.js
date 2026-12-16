@@ -36,6 +36,35 @@ const monitorSchema = new mongoose.Schema(
       min: 15,
       max: 3600,
     },
+    checkMode: {
+      type: String,
+      enum: ["http", "api_key", "db_tcp"],
+      default: "http",
+    },
+    sourceLabel: {
+      type: String,
+      trim: true,
+      default: null,
+    },
+    authType: {
+      type: String,
+      enum: ["none", "bearer", "header", "query"],
+      default: "none",
+    },
+    headerName: {
+      type: String,
+      trim: true,
+      default: null,
+    },
+    encryptedCredential: {
+      type: String,
+      default: null,
+      select: false,
+    },
+    maskedCredential: {
+      type: String,
+      default: null,
+    },
     status: {
       type: String,
       enum: ["UP", "DEGRADED", "DOWN", "PENDING"],
@@ -64,5 +93,14 @@ const monitorSchema = new mongoose.Schema(
   }
 );
 
+function stripEncryptedCredential(_doc, ret) {
+  delete ret.encryptedCredential;
+  return ret;
+}
+
+monitorSchema.set("toJSON", { transform: stripEncryptedCredential });
+monitorSchema.set("toObject", { transform: stripEncryptedCredential });
+
 export const Monitor = mongoose.model("Monitor", monitorSchema);
+export const Endpoint = Monitor;
 export default Monitor;

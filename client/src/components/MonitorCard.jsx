@@ -70,9 +70,24 @@ export default function MonitorCard({
             )}
           </div>
 
-          <span className="px-2 py-0.5 rounded-md text-[11px] font-mono-tech font-semibold bg-[#0A0A0C] text-zinc-300 border border-[#222228]">
-            {monitor.method || "GET"}
-          </span>
+          <div className="flex items-center gap-1.5">
+            {monitor.checkMode === "api_key" ? (
+              <span className="px-2 py-0.5 rounded-md text-[10px] font-mono-tech font-semibold bg-amber-400/10 text-amber-300 border border-amber-400/30">
+                API KEY
+              </span>
+            ) : monitor.checkMode === "db_tcp" ? (
+              <span className="px-2 py-0.5 rounded-md text-[10px] font-mono-tech font-semibold bg-sky-400/10 text-sky-300 border border-sky-400/30">
+                DB TCP
+              </span>
+            ) : (
+              <span className="px-2 py-0.5 rounded-md text-[10px] font-mono-tech font-semibold bg-emerald-500/10 text-emerald-300 border border-emerald-500/30">
+                HTTP
+              </span>
+            )}
+            <span className="px-2 py-0.5 rounded-md text-[11px] font-mono-tech font-semibold bg-[#0A0A0C] text-zinc-300 border border-[#222228]">
+              {monitor.checkMode === "db_tcp" ? "TCP" : monitor.method || "GET"}
+            </span>
+          </div>
         </div>
 
         <div>
@@ -82,6 +97,11 @@ export default function MonitorCard({
           <p className="text-xs font-mono-tech text-zinc-400 truncate mt-0.5">
             {monitor.url}
           </p>
+          {monitor.maskedCredential && (
+            <p className="text-[11px] font-mono-tech text-zinc-500 truncate mt-0.5">
+              Credential: {monitor.maskedCredential}
+            </p>
+          )}
         </div>
       </div>
 
@@ -132,7 +152,8 @@ export default function MonitorCard({
                         : "text-emerald-400"
                   }
                 >
-                  {hoveredSlot.statusCode ?? "ERR"}
+                  {hoveredSlot.statusCode ??
+                    (hoveredSlot.state === "DOWN" ? "ERR" : "TCP OK")}
                 </span>
                 <span>{hoveredSlot.latencyMs}ms</span>
               </div>
